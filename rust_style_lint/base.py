@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import sys
 
 
@@ -44,12 +45,15 @@ def print_rule_guidance(name: str, violations: list[Violation]) -> None:
 
 def source_dirs(root: Path) -> list[Path]:
     """Return every Rust source directory below a project/workspace root."""
-    return sorted(
-        path
-        for path in root.rglob("src")
-        if path.is_dir()
-        and not any(part in IGNORED_SOURCE_PARENTS for part in path.relative_to(root).parts)
-    )
+    found: list[Path] = []
+
+    for directory, names, _ in os.walk(root):
+        names[:] = [name for name in names if name not in IGNORED_SOURCE_PARENTS]
+
+        if "src" in names:
+            found.append(Path(directory) / "src")
+
+    return sorted(found)
 
 
 def source_root(path: Path, root: Path) -> Path:

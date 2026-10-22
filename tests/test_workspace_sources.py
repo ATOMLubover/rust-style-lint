@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from rust_style_lint.base import crate_roots, source_files, source_root
+from rust_style_lint.base import crate_roots, source_dirs, source_files, source_root
 from rust_style_lint.checkers.module_dependency import check as check_module_dependency
 from rust_style_lint.checkers.no_inline_format import check as check_inline_format
 from rust_style_lint.checkers.visibility_style import check as check_visibility
@@ -12,6 +13,28 @@ from rust_style_lint.production_source import production_source
 
 
 class WorkspaceSourcesTest(unittest.TestCase):
+    def test_ignored_directories_are_pruned_before_scanning(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "target" / "build" / "src").mkdir(parents=True)
+            (root / "node_modules" / "dependency" / "src").mkdir(parents=True)
+            scanned = []
+            def audit(event, args):
+                if event == "os.scandir" and isinstance(args[0], str):
+                    path = Path(args[0])
+                    if path == root or root in path.parents:
+                        scanned.append(path)
+
+            sys.addaudithook(audit)
+            self.assertEqual(source_dirs(root), [root / "src"])
+            self.assertTrue(scanned)
+
+            self.assertFalse(any(
+                {"target", "node_modules"}.intersection(path.relative_to(root).parts)
+                for path in scanned
+            ))
+
     def test_discovers_every_crate_src_and_excludes_test_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
