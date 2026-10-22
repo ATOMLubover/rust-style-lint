@@ -3,6 +3,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from rust_style_lint.checkers import trait_use_anonymous
 
 from rust_style_lint.checkers.trait_use_anonymous import check
 
@@ -26,6 +29,38 @@ def configured_violations_for(source: str, config: dict) -> list:
 
 
 class TraitUseAnonymousTest(unittest.TestCase):
+    def test_imports_share_source_and_tree_traversals(self) -> None:
+        with patch.object(
+            trait_use_anonymous, "production_source",
+            wraps=trait_use_anonymous.production_source,
+        ) as read_source, patch.object(
+            trait_use_anonymous, "descendants",
+            wraps=trait_use_anonymous.descendants,
+        ) as traversals:
+            found = violations_for(
+                "use external::{First, Second, Third, Fourth, Used};\n"
+                "fn require<T: Used>() {}\n"
+                "example!(Other);\n"
+            )
+
+        self.assertEqual(len(found), 4)
+        self.assertLessEqual(traversals.call_count, 4)
+        self.assertEqual(read_source.call_count, 1)
+
+    def test_macro_identifier_with_combining_mark_is_explicit_use(self) -> None:
+        found = violations_for('use external::A\u0301b;\nexample!("A\u0301b");\n')
+
+        self.assertEqual(found, [])
+
+    def test_macro_word_boundaries_and_aliases_are_preserved(self) -> None:
+        found = violations_for(
+            "use external::{First, Second as Renamed, Third};\n"
+            "example!(FirstSuffix, Renamed, \"Third\");\n"
+        )
+
+        self.assertEqual(len(found), 1)
+        self.assertIn("external::First", found[0].message)
+
     def test_external_method_resolution_import_is_detected_without_allowlist(self) -> None:
         found = violations_for(
             "use diesel_async::RunQueryDsl;\n"

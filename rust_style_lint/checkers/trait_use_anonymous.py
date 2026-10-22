@@ -121,43 +121,30 @@ def is_type_name(name: str) -> bool:
     return bool(significant) and significant[0].isupper()
 
 
-def explicitly_used(
+def explicit_uses(
     tree: tree_sitter.Tree,
     source: bytes,
-    imported: TraitImport,
-    macro_markers: list[str],
-) -> bool:
-    for macro in descendants(tree.root_node, "macro_invocation"):
-        if any(marker in node_text(source, macro) for marker in macro_markers):
-            return True
+) -> tuple[set[str], list[str]]:
+    """Index explicit uses once per file, independently of its import count."""
+    names = {
+        node_text(source, node)
+        for kind in ("identifier", "type_identifier")
+        for node in descendants(tree.root_node, kind)
+        if not is_inside_use(node)
+    }
 
-        if re.search(
-            rf"\b{re.escape(imported.local_name)}\b",
-            node_text(source, macro),
-        ):
-            return True
+    macros = [
+        node_text(source, macro)
+        for macro in descendants(tree.root_node, "macro_invocation")
+    ]
 
-    for node in descendants(tree.root_node, "identifier") + descendants(
-        tree.root_node,
-        "type_identifier",
-    ):
-        if node_text(source, node) != imported.local_name:
-            continue
-
-        if is_inside_use(node):
-            continue
-
-        return True
-
-    return False
+    return names, macros
 
 
-def imports_in_file(
-    path: Path,
-    root: Path,
+def imports_in_tree(
+    tree: tree_sitter.Tree,
+    source: bytes,
 ) -> list[TraitImport]:
-    source = production_source(path, root)
-    tree = PARSER.parse(source)
     imports: list[TraitImport] = []
 
     for declaration in descendants(tree.root_node, "use_declaration"):
@@ -197,8 +184,16 @@ def check_file(
     tree = PARSER.parse(source)
     violations: list[Violation] = []
 
-    for imported in imports_in_file(path, root):
-        if explicitly_used(tree, source, imported, macro_markers):
+    names, macros = explicit_uses(tree, source)
+
+    if any(marker in content for content in macros for marker in macro_markers):
+        return []
+
+    for imported in imports_in_tree(tree, source):
+        if imported.local_name in names or any(
+            re.search(rf"\b{re.escape(imported.local_name)}\b", content)
+            for content in macros
+        ):
             continue
 
         violations.append(
