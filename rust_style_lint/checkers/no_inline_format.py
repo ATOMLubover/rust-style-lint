@@ -18,11 +18,14 @@ import tree_sitter_rust
 
 from ..base import Violation, print_rule_guidance, source_files
 from ..config import merged
+from ..production_source import production_source
 
 
 PARSER = tree_sitter.Parser(tree_sitter.Language(tree_sitter_rust.language()))
 
 _CAPTURE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ARGUMENT_DELIMITERS = {"(": ")", "[": "]", "{": "}"}
+_STRING_LITERALS = {"string_literal", "raw_string_literal"}
 
 
 def rust_files(root: Path) -> list[Path]:
@@ -81,6 +84,54 @@ def named_captures(format_string: str) -> list[str]:
     return names
 
 
+def macro_arguments(token_tree: tree_sitter.Node, source: bytes) -> list[list[tree_sitter.Node]]:
+    """Split a macro token tree into its top-level comma-separated arguments.
+
+    Nested delimiters are already grouped into child token trees, so only direct
+    commas separate arguments. Turbofish generics contain commas that are not
+    argument separators, so angle brackets are tracked to keep those commas
+    inside the current argument.
+    """
+    children = token_tree.children
+
+    if len(children) < 2 or children[0].type not in _ARGUMENT_DELIMITERS:
+        return []
+
+    closing = _ARGUMENT_DELIMITERS[children[0].type]
+    arguments: list[list[tree_sitter.Node]] = []
+    current: list[tree_sitter.Node] = []
+    angle_depth = 0
+    previous = ""
+
+    for child in children[1:]:
+        if child.type == closing:
+            if current:
+                arguments.append(current)
+
+            return arguments
+
+        text = node_text(source, child)
+
+        if child.type == "<" and (angle_depth > 0 or previous == "::"):
+            angle_depth += 1
+        elif angle_depth > 0 and set(text) == {">"}:
+            angle_depth = max(0, angle_depth - len(text))
+
+        if child.type == "," and angle_depth == 0:
+            arguments.append(current)
+            current = []
+            previous = child.type
+            continue
+
+        current.append(child)
+        previous = child.type
+
+    if current:
+        arguments.append(current)
+
+    return arguments
+
+
 def check_macro(
     node: tree_sitter.Node,
     source: bytes,
@@ -94,8 +145,9 @@ def check_macro(
         return []
 
     macro_name = node_text(source, name_node)
+    lookup_name = macro_name.rsplit("::", 1)[-1]
 
-    if macro_name not in macro_slots:
+    if lookup_name not in macro_slots:
         return []
 
     token_tree = next((child for child in node.children if child.type == "token_tree"), None)
@@ -103,16 +155,22 @@ def check_macro(
     if token_tree is None:
         return []
 
-    # The configured slot identifies the format-string argument. Only a literal
-    # at that exact slot is checked; a variable or nested macro is skipped, and
-    # later string literals are data arguments rather than format strings.
-    arguments = token_tree.named_children
-    slot = macro_slots[macro_name]
+    # The configured slot identifies the format-string argument. Only a lone
+    # literal at that exact slot is checked; a variable or nested macro is
+    # skipped, and later string literals are data arguments rather than format
+    # strings.
+    arguments = macro_arguments(token_tree, source)
+    slot = macro_slots[lookup_name]
 
-    if slot >= len(arguments) or arguments[slot].type not in {"string_literal", "raw_string_literal"}:
+    if slot >= len(arguments):
         return []
 
-    literal = arguments[slot]
+    argument = arguments[slot]
+
+    if len(argument) != 1 or argument[0].type not in _STRING_LITERALS:
+        return []
+
+    literal = argument[0]
     captures = named_captures(string_content(literal, source))
 
     if not captures:
@@ -137,7 +195,7 @@ def check_macro(
 
 
 def check_file(path: Path, root: Path, macro_slots: dict[str, int]) -> list[Violation]:
-    source = path.read_bytes()
+    source = production_source(path, root)
     tree = PARSER.parse(source)
     violations: list[Violation] = []
     pending = [tree.root_node]
@@ -160,6 +218,10 @@ def check(root: Path, config: dict | None = None) -> list[Violation]:
         **{str(name): 0 for name in section.get("macros", [])},
         **{str(name): 1 for name in section.get("writer_macros", [])},
     }
+
+    for name, slot in section.get("format_slots", {}).items():
+        if isinstance(slot, int) and not isinstance(slot, bool) and slot >= 0:
+            macro_slots[str(name)] = slot
 
     return [
         violation
@@ -253,6 +315,30 @@ def self_test() -> int:
         if violations:
             print("self-test: write! without literal format string was flagged", file=sys.stderr)
             print("\n".join(str(violation) for violation in violations), file=sys.stderr)
+            return 1
+
+        (source_dir / "lib.rs").write_text(
+            "fn f() {\n"
+            "    let field = \"x\";\n"
+            "    ensure!(Result::<u8, u8>::is_ok(&1), \"node {field}\");\n"
+            "    assert_eq!(1, 1, \"node {field}\");\n"
+            "    assert!(!Vec::<u8>::new().is_empty(), \"node {field}\");\n"
+            "    write!(String::new().as_mut(), \"node {field}\");\n"
+            "    bail!(\"node {field}\");\n"
+            "}\n",
+        )
+
+        violations = check(root)
+
+        if len(violations) != 5:
+            print(
+                f"self-test: non-standard format-string argument slots were not flagged; got {len(violations)}",
+                file=sys.stderr,
+            )
+
+            for violation in violations:
+                print(f"  {violation}", file=sys.stderr)
+
             return 1
 
     return 0

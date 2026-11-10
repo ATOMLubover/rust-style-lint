@@ -89,6 +89,37 @@ class WorkspaceSourcesTest(unittest.TestCase):
 
             self.assertNotIn(b"test_only", production_source(tests, root))
 
+    def test_inline_format_reports_default_format_slots(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src" / "lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                'fn f() {\n'
+                '    ensure!(Result::<u8, u8>::is_ok(&1), "{value}");\n'
+                '    assert_eq!(1, 1, "{value}");\n'
+                '    write!(String::new().as_mut(), "{value}");\n'
+                '}\n'
+            )
+
+            violations = check_inline_format(root)
+
+            self.assertEqual(len(violations), 3)
+            self.assertEqual({violation.code for violation in violations}, {"FMT001"})
+
+    def test_inline_format_skips_transitively_test_only_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src" / "lib.rs"
+            tests = root / "src" / "repo_tests.rs"
+            nested = root / "src" / "repo_tests" / "topic_isolation.rs"
+            nested.parent.mkdir(parents=True)
+            source.write_text("#[cfg(test)]\nmod repo_tests;\n")
+            tests.write_text("mod topic_isolation;\n")
+            nested.write_text('fn test_only() { assert!(true, "{value}"); }\n')
+
+            self.assertEqual(check_inline_format(root), [])
+
     def test_module_graphs_are_checked_per_workspace_crate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

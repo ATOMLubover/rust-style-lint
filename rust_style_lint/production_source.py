@@ -129,25 +129,54 @@ def _module_paths(path: Path, name: str) -> tuple[Path, ...]:
 def _test_module_files(src_dir: Path) -> frozenset[Path]:
     files = tuple(src_dir.rglob("*.rs"))
     test_files = {path.resolve() for path in files if path.name == "tests.rs" or "tests" in path.parts}
+    all_children: dict[Path, set[Path]] = {}
+    cfg_test_children: dict[Path, set[Path]] = {}
 
     for path in files:
+        resolved = path.resolve()
         source = path.read_bytes()
+        children: set[Path] = set()
+        test_children: set[Path] = set()
         pending = [PARSER.parse(source).root_node]
 
         while pending:
             node = pending.pop()
 
-            if node.type == "mod_item" and _has_test_only_cfg(node, source):
+            if node.type == "mod_item":
                 name = node.child_by_field_name("name")
 
                 if name is not None and node.child_by_field_name("body") is None:
-                    test_files.update(
-                        candidate.resolve()
-                        for candidate in _module_paths(path, _text(source, name))
-                        if candidate.is_file()
-                    )
+                    test_only = _has_test_only_cfg(node, source)
+
+                    for candidate in _module_paths(path, _text(source, name)):
+                        if not candidate.is_file():
+                            continue
+
+                        child = candidate.resolve()
+                        children.add(child)
+
+                        if test_only:
+                            test_children.add(child)
 
             pending.extend(reversed(node.named_children))
+
+        all_children[resolved] = children
+        cfg_test_children[resolved] = test_children
+
+    for children in cfg_test_children.values():
+        test_files.update(children)
+
+    pending_files = list(test_files)
+
+    while pending_files:
+        parent = pending_files.pop()
+
+        for child in all_children.get(parent, ()):
+            if child in test_files:
+                continue
+
+            test_files.add(child)
+            pending_files.append(child)
 
     return frozenset(test_files)
 

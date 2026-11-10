@@ -45,6 +45,23 @@ class ProductionSourceTest(unittest.TestCase):
             self.assertNotIn(b"only_test", visible)
             self.assertEqual(visible.count(b"\n"), 1)
 
+    def test_masks_modules_nested_below_test_only_module(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src = root / "src"
+            src.mkdir()
+            parent = src / "feature.rs"
+            child = src / "feature" / "integration.rs"
+            grandchild = src / "feature" / "integration" / "nested.rs"
+            grandchild.parent.mkdir(parents=True)
+            parent.write_text("#[cfg(test)]\nmod integration;\n")
+            child.write_text("mod nested;\n")
+            grandchild.write_text("pub fn only_test() {}\n")
+
+            visible = production_source(grandchild, root)
+
+            self.assertEqual(visible.strip(), b"")
+
 
 if __name__ == "__main__":
     unittest.main()

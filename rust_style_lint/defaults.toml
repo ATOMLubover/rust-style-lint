@@ -136,6 +136,22 @@ macros = [
 ]
 writer_macros = ["write", "writeln"]
 
+[no-inline-format.format_slots]
+# Macros whose format string is not the first or second argument. Slots are
+# zero-based positions in the top-level comma-separated argument list.
+ensure = 1
+assert = 1
+debug_assert = 1
+assert_eq = 2
+debug_assert_eq = 2
+assert_ne = 2
+debug_assert_ne = 2
+bail = 0
+anyhow = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+
 [prefer-if-let-guard]
 # Macros whose invocation unconditionally diverges, so a match arm calling
 # them is a pure guard (like `return` / `break` / `continue`).

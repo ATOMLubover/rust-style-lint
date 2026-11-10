@@ -123,7 +123,7 @@ class ConfigDrivenRulesTest(unittest.TestCase):
 
     def test_configured_writer_macro_uses_second_argument(self) -> None:
         directory, root = project_with(
-            'fn f(out: &mut String) { custom_write!(out, "{value}"); }\n',
+            'fn f() { custom_write!(get_writer(), "{value}"); }\n',
         )
 
         with directory:
@@ -134,6 +134,44 @@ class ConfigDrivenRulesTest(unittest.TestCase):
 
         self.assertEqual(len(found), 1)
         self.assertIn("custom_write!", found[0].message)
+
+    def test_configured_format_slot_skips_generic_condition_commas(self) -> None:
+        directory, root = project_with(
+            'fn f() { custom_ensure!(Result::<u8, u8>::is_ok(&1), "{value}"); }\n',
+        )
+
+        with directory:
+            found = check_inline_format(
+                root,
+                {"format_slots": {"custom_ensure": 1}},
+            )
+
+        self.assertEqual(len(found), 1)
+        self.assertIn("custom_ensure!", found[0].message)
+
+    def test_path_qualified_macro_uses_its_last_segment(self) -> None:
+        directory, root = project_with(
+            'fn f() { anyhow::ensure!(ready(), "{value}"); }\n',
+        )
+
+        with directory:
+            found = check_inline_format(root, {"format_slots": {"ensure": 1}})
+
+        self.assertEqual(len(found), 1)
+        self.assertIn("anyhow::ensure!", found[0].message)
+
+    def test_comparison_after_cast_does_not_hide_format_string(self) -> None:
+        directory, root = project_with(
+            'fn f() { custom_check!(value as u8 < 3, "{value}"); }\n',
+        )
+
+        with directory:
+            found = check_inline_format(
+                root,
+                {"format_slots": {"custom_check": 1}},
+            )
+
+        self.assertEqual(len(found), 1)
 
     def test_missing_replacement_keys_do_not_restore_code_defaults(self) -> None:
         directory, root = project_with(
