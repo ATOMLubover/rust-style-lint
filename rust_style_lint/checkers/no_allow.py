@@ -1,11 +1,13 @@
-"""Forbid any lint-suppression attribute: `#[allow(...)]` / `#[expect(...)]`.
+"""Forbid lint-suppression attributes without an explicit reason.
 
-Suppressions hide real problems and rot as the code changes. The only way to
-satisfy this rule is to restructure the code so the lint stops firing:
-conditionally compile an import (`#[cfg(feature = "swagger")]`), drop dead
-code, make an item reachable, split a function, and so on. Non-suppression
-attributes (`#[cfg(...)]`, `#[derive(...)]`, `#[cfg_attr(..., derive(...))]`,
-`#[deprecated]`, ...) are untouched.
+Suppressions are only acceptable when they document why the lint cannot be
+satisfied by restructuring: `#[allow(lint, reason = "...")]` and
+`#[expect(lint, reason = "...")]` are permitted. A suppression without a
+`reason` argument is reported, because it hides a real problem without
+recording the justification.
+
+Non-suppression attributes (`#[cfg(...)]`, `#[derive(...)]`,
+`#[cfg_attr(..., derive(...))]`, `#[deprecated]`, ...) are untouched.
 """
 
 from __future__ import annotations
@@ -57,14 +59,18 @@ def check_file(path: Path, root: Path, source: bytes) -> list[Violation]:
 
         lints = " ".join(match.group(1).split())
 
+        if re.search(r"\breason\s*=", lints):
+            continue
+
         violations.append(
             Violation(
                 path=path.relative_to(root),
                 line=source.count(b"\n", 0, attribute.start_byte) + 1,
                 code="NO_ALLOW",
                 message=(
-                    f"`#[allow({lints})]` is forbidden - restructure the "
-                    "code to eliminate the lint instead of silencing it"
+                    f"`#[allow({lints})]` is forbidden without a `reason` - "
+                    "either restructure the code or document why the "
+                    "suppression is required"
                 ),
             ),
         )
@@ -140,14 +146,21 @@ def self_test() -> int:
         fixture = src / "lib.rs"
 
         fixture.write_text(
-            "#[allow(unused_imports)]\n"
+            "#[allow(unused_imports, reason = \"fixture exercises reasoned suppression\")]\n"
             "#[expect(clippy::too_many_arguments)]\n"
             "pub fn f() {}\n",
         )
         violations = check(root)
 
-        if len(violations) != 2 or any(violation.code != "NO_ALLOW" for violation in violations):
-            print("self-test: allow/expect were not diagnosed", file=sys.stderr)
+        if (
+            len(violations) != 1
+            or violations[0].code != "NO_ALLOW"
+            or "too_many_arguments" not in violations[0].message
+        ):
+            print(
+                "self-test: only reasonless suppressions should be diagnosed",
+                file=sys.stderr,
+            )
             print("\n".join(str(violation) for violation in violations), file=sys.stderr)
             return 1
 
