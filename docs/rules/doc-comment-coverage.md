@@ -41,7 +41,7 @@ Without attributes, it reports the declaration's starting line rather than the i
 5. The node has a `name` field, or is a direct `type` child of an enum variant's
    `ordered_field_declaration_list`. Tuple fields are identified as `Variant.0`,
    `Variant.1`, etc., and reported as `enum variant field`.
-6. The required preceding comment is missing:
+6. The required comment is missing above the entire attribute group:
 
    - **Public items**: scan backward, skipping `attribute_item` nodes. The first non-attribute sibling must be a `line_comment` starting with `///`
      or a `block_comment` starting with `/**`.
@@ -156,11 +156,19 @@ Tuple fields also require separate doc comments when checking existing code.
 The `no-unnamed-fields` checker independently forbids tuple variants; documenting
 their fields does not make them comply with that rule.
 
-Attributes may appear between the doc comment and the item (`attribute_item` nodes are skipped):
+The required comment must precede every attribute on the item:
 
 ```rust
 /// Documented with an attribute in between.
 #[derive(Debug)]
+pub struct Attributed;
+```
+
+A comment below or between attributes violates this rule.
+
+```rust
+#[derive(Debug)]
+/// Incorrectly placed.
 pub struct Attributed;
 ```
 

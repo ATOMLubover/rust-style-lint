@@ -130,6 +130,19 @@ class DocCommentCoverageTest(unittest.TestCase):
         )
         self.assertEqual([item.line for item in found], [5])
 
+    def test_comments_below_or_between_attributes_are_rejected(self) -> None:
+        cases = (
+            ("/// Documented.", "pub struct Target;"),
+            ("// Documented.", "struct Target;"),
+            ("/** Documented. */", "pub struct Target;"),
+            ("/* Documented. */", "struct Target;"),
+        )
+        for comment, declaration in cases:
+            for suffix in ("", "#[custom::attribute]\n"):
+                with self.subTest(comment=comment, suffix=suffix):
+                    found = violations_for(f"#[derive(Debug)]\n{comment}\n{suffix}{declaration}\n")
+                    self.assertEqual([item.line for item in found], [1])
+
     def test_comments_above_attributes_satisfy_coverage(self) -> None:
         for comment, declaration in (
             ("/// Documented.", "pub struct Target;"),

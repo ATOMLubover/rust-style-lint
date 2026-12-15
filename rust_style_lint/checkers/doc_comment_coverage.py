@@ -257,6 +257,13 @@ def has_comment(
         if sibling.type == "attribute_item":
             continue
 
+        if sibling.type in ("line_comment", "block_comment"):
+            previous = sibling.prev_sibling
+            while previous is not None and previous.type in ("attribute_item", "line_comment", "block_comment"):
+                if previous.type == "attribute_item":
+                    return False
+                previous = previous.prev_sibling
+
         if sibling.type == "line_comment":
             prefix = source[sibling.start_byte : sibling.start_byte + 3]
 
